@@ -75,23 +75,28 @@ Deno.test("stale shebang is fixed even when cfg and symlink are current", async 
   }
 })
 
-Deno.test("a relocated Python command under a spaced prefix keeps its venv and arguments", async () => {
-  const root = await fixture("venv with spaces-")
-  try {
-    const tool = `${root}/venv/bin/tool`
-    await Deno.writeTextFile(tool, "#!/old/place/python\nimport json, sys\nprint(json.dumps([sys.prefix, *sys.argv]))\n")
-    const args = ["two words", "", "--flag"]
-    const run = () => new Deno.Command("python3", { args: [`${root}/bin/tool`, ...args] }).output()
-    const r = await run()
-    assert(r.success, new TextDecoder().decode(r.stderr))
-    assertEquals(JSON.parse(new TextDecoder().decode(r.stdout)), [`${root}/venv`, tool, ...args])
+for (const [name, prefix] of [
+  ["spaces", "venv with spaces-"],
+  ["tabs", "venv\twith\ttabs-"],
+]) {
+  Deno.test(`a relocated Python command under a prefix with ${name} keeps its venv and arguments`, async () => {
+    const root = await fixture(prefix)
+    try {
+      const tool = `${root}/venv/bin/tool`
+      await Deno.writeTextFile(tool, "#!/old/place/python\nimport json, sys\nprint(json.dumps([sys.prefix, *sys.argv]))\n")
+      const args = ["two words", "", "--flag"]
+      const run = () => new Deno.Command("python3", { args: [`${root}/bin/tool`, ...args] }).output()
+      const r = await run()
+      assert(r.success, new TextDecoder().decode(r.stderr))
+      assertEquals(JSON.parse(new TextDecoder().decode(r.stdout)), [`${root}/venv`, tool, ...args])
 
-    await Deno.chmod(tool, 0o644)
-    assert(!(await run()).success)
-  } finally {
-    await Deno.remove(root, { recursive: true })
-  }
-})
+      await Deno.chmod(tool, 0o644)
+      assert(!(await run()).success)
+    } finally {
+      await Deno.remove(root, { recursive: true })
+    }
+  })
+}
 
 Deno.test("a spaced prefix keeps non-Python commands executable with their own interpreter", async () => {
   const root = await fixture("venv with spaces-")
