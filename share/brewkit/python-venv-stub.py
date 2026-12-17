@@ -106,4 +106,13 @@ arg0 = os.path.join(virtual_env, 'bin', arg0)
 
 args = sys.argv[1:]
 args.insert(0, arg0)
+
+# A shebang ends its interpreter path at the first space or tab. Pass the
+# script as an argument only for executable entry points we rewrote.
+if ' ' in python_symlink or '\t' in python_symlink:
+    if os.path.isfile(arg0) and os.access(arg0, os.R_OK | os.X_OK):
+        with open(arg0, 'rb') as f:
+            if f.read(len(new_first_line)) == new_first_line:
+                os.execv(python_symlink, [python_symlink, *args])
+
 os.execv(arg0, args)
