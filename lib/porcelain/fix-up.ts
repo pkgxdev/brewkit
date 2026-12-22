@@ -9,11 +9,11 @@ export default async function finish(config: Config) {
   const skip = yml.build.skip ?? []
   const skips = typeof skip === 'string' ? [skip] : skip
 
-  // first, so everything below also covers what was installed to lib64
+  await fix_rpaths(prefix, config.pkg, config.path.cache, config.deps.gas, skips)
+  // before the .pc and .cmake fixes, which only look in lib
   if (host().platform == 'linux') {
     consolidate_lib64(prefix)
   }
-  await fix_rpaths(prefix, config.pkg, config.path.cache, config.deps.gas, skips)
   const deps = config.deps.gas.map(({ path }) => path)
   await fix_pc_files(prefix, config.path.build_install, deps)
   await fix_cmake_files(prefix, config.path.build_install, deps)
