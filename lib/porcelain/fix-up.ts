@@ -81,8 +81,13 @@ export function relocate_deps(text: string, deps: Path[], pkg_prefix: Path, from
     .map(dep => [dep.parent().string, dep]))
   if (!projects.size) return text
 
+  // a path starts a token: after a separator, then optionally a quote (maybe
+  // escaped), a flag, and another quote. a quote or flag met mid-path, as in
+  // `"${DESTDIR}"/opt` or `$<INSTALL_PREFIX>/opt`, is part of a longer path
+  const quote = `(?:\\\\?["'])?`
+  const flag = `(?:-(?:[BFILR]|isystem|iquote|idirafter|iframework|imacros|include))?`
   const re = new RegExp(
-    `(?<=(?:^|[\\s="':;,(<>])(?:-(?:[BFILR]|isystem|iquote|idirafter|iframework|imacros|include))?)(${[...projects.keys()].map(escape).join("|")})/v(\\*|\\d[\\w.]*)(?![\\w.+~-])`,
+    `(?<=(?:^|[\\s=:;,(])${quote}${flag}${quote})(${[...projects.keys()].map(escape).join("|")})/v(\\*|\\d[\\w.]*)(?![\\w.+~-])`,
     "gm")
 
   return text.replace(re, (_, project: string, version: string) => {
