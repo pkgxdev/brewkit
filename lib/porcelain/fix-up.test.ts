@@ -134,6 +134,15 @@ Deno.test("consolidate_lib64", async test => {
     Deno.removeSync(root.string, { recursive: true })
   })
 
+  await test.step("a chain of links from lib through lib64 doesn't end in a loop", () => {
+    const root = tree(
+      { "libexec/foo.so.1": "foo" },
+      { "lib64/foo.so": "../libexec/foo.so.1", "lib/foo.so": "../lib64/foo.so" })
+    consolidate_lib64(root)
+    assertEquals(read(root, "lib/foo.so"), "foo")
+    Deno.removeSync(root.string, { recursive: true })
+  })
+
   await test.step("one directory linking to the other is left alone", () => {
     for (const [dir, link] of [["lib", "lib64"], ["lib64", "lib"]]) {
       const root = tree({ [`${dir}/pkgconfig/a.pc`]: "a" }, { [link]: dir })

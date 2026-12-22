@@ -202,8 +202,13 @@ function merge_dir(from: string, to: string) {
     }
 
     if (there && resolve(src) == resolve(dst)) {
-      // one is a link to the other: keep the real one, at `dst`
-      if (there.isSymlink && !isSymlink) {
+      // both lead to the same file. unless `src` is what `dst` goes through, or
+      // the only real one, `dst` already has it
+      const through = () => {
+        const link = Deno.readLinkSync(dst)
+        return (link.startsWith("/") ? new Path(link) : new Path(to).join(link)).string == src
+      }
+      if (there.isSymlink && (!isSymlink || through())) {
         Deno.removeSync(dst)
         Deno.renameSync(src, dst)
       }
