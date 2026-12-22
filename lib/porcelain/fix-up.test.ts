@@ -1,0 +1,73 @@
+import { assertEquals } from "deno/testing/asserts.ts"
+import { Path } from "pkgx"
+import { relocate_deps } from "./fix-up.ts"
+
+const opt = (s: string) => new Path(`/opt/${s}`)
+const self = opt("example.org/v2.0.0")
+const from = self.join("lib/pkgconfig")
+const gcc = opt("gnu.org/gcc/v14.2.0")
+const zlib = opt("zlib.net/v1.3.2")
+const run = (text: string, deps = [gcc, zlib]) => relocate_deps(text, deps, self, from, "${pcfiledir}")
+const up = "${pcfiledir}/../../../.."
+
+Deno.test("relocate_deps", async test => {
+  await test.step("only the leading installation prefix is replaced", () => {
+    assertEquals(run("/opt/gnu.org/gcc/v14.2.0/opt/something/here"),
+      `${up}/gnu.org/gcc/v14/opt/something/here`)
+    assertEquals(run("-L/opt/gnu.org/gcc/v14.2.0/opt/zlib.net/v1.3.2"),
+      `-L${up}/gnu.org/gcc/v14/opt/zlib.net/v1.3.2`)
+  })
+
+  await test.step("paths that are not dependencies are left alone", () => {
+    for (const text of [
+      "/opt/something/here",
+      "/opt/gnu.org/make/v4.4.1/bin",
+      "/opt/gnu.org/gcc/libstdcxx/v14.2.0/lib",
+      "/usr/opt/zlib.net/v1.3.2",
+      "${prefix}/opt/zlib.net/v1.3.2",
+      "/opt/zlib.net/v1.3.2+brewing",
+      "/opt/zlib.net/versions",
+    ]) {
+      assertEquals(run(text), text)
+    }
+  })
+
+  await test.step("flags, lists and quoting", () => {
+    assertEquals(
+      run(`libdir=/opt/zlib.net/v1.3.2/lib\nLibs: -L/opt/zlib.net/v1.3.2/lib -Wl,-rpath,/opt/gnu.org/gcc/v14.2.0/lib`),
+      `libdir=${up}/zlib.net/v1/lib\nLibs: -L${up}/zlib.net/v1/lib -Wl,-rpath,${up}/gnu.org/gcc/v14/lib`)
+    assertEquals(
+      run(`"/opt/zlib.net/v1.3.2/include;$<LINK_ONLY:/opt/zlib.net/v1.3.2/lib/libz.so>"`),
+      `"${up}/zlib.net/v1/include;$<LINK_ONLY:${up}/zlib.net/v1/lib/libz.so>"`)
+    assertEquals(
+      run("-I/opt/zlib.net/v1.3.2/lib/pkgconfig/../../include"),
+      `-I${up}/zlib.net/v1/lib/pkgconfig/../../include`)
+  })
+
+  await test.step("other spellings of a version keep it, made relative", () => {
+    assertEquals(run("-I/opt/zlib.net/v1/include"), `-I${up}/zlib.net/v1/include`)
+    assertEquals(run("-I/opt/zlib.net/v1.3/include"), `-I${up}/zlib.net/v1.3/include`)
+    assertEquals(run("-I/opt/zlib.net/v*/include"), `-I${up}/zlib.net/v*/include`)
+    assertEquals(run("/opt/zlib.net/v1.3.20"), `${up}/zlib.net/v1.3.20`)
+  })
+
+  await test.step("odd versions and nested projects", () => {
+    const deps = [opt("ijg.org/v9f"), opt("gnu.org/gcc/libstdcxx/v14.2.0"), gcc]
+    assertEquals(run("/opt/ijg.org/v9f/lib", deps), `${up}/ijg.org/v9f/lib`)
+    assertEquals(run("/opt/gnu.org/gcc/libstdcxx/v14.2.0/lib", deps), `${up}/gnu.org/gcc/libstdcxx/v14/lib`)
+  })
+
+  await test.step("other versions of the package itself are left alone", () => {
+    const text = "/opt/example.org/v1.0.0/lib"
+    assertEquals(run(text, [opt("example.org/v1.0.0")]), text)
+  })
+
+  await test.step("running twice changes nothing", () => {
+    const once = run("-L/opt/zlib.net/v1.3.2/lib")
+    assertEquals(run(once), once)
+  })
+
+  await test.step("no dependencies", () => {
+    assertEquals(run("/opt/zlib.net/v1.3.2", []), "/opt/zlib.net/v1.3.2")
+  })
+})
