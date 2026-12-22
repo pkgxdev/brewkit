@@ -52,13 +52,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pkgxdev/setup@v4
       - uses: ./.github/setup-pantry
+      # exact output, so the order and the constraint filter are both held
+      - run: test "$(bin/bk versions stark.com/foo | tr "\n" " ")" = "1.2.3 2.3.4 "
+      - run: test "$(bin/bk versions "stark.com/foo^1")" = 1.2.3
       - uses: ./.github/modify-pantry
       - run: test $(bin/bk status) = stark.com/foo
       - run: bin/bk build
       - run: bin/bk test
       - run: test $(pkgx +stark.com/foo -- stark) = not_much_u
       - run: bin/bk audit
-      - run: test -n "$(bin/bk versions stark.com/foo)"
       # check build can run twice, see https://github.com/pkgxdev/brewkit/issues/303
       - run: bin/bk build
 
