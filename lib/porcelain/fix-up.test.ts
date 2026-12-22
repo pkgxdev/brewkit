@@ -46,6 +46,14 @@ Deno.test("relocate_deps", async test => {
       `-I${up}/zlib.net/v1/lib/pkgconfig/../../include`)
   })
 
+  await test.step("joined multi-letter path flags", () => {
+    for (const flag of ["-isystem", "-iquote", "-idirafter", "-iframework", "-imacros", "-include"]) {
+      assertEquals(run(`Cflags: ${flag}/opt/zlib.net/v1.3.2/include`), `Cflags: ${flag}${up}/zlib.net/v1/include`)
+      const nested = `-I/nested${flag}/opt/zlib.net/v1.3.2`
+      assertEquals(run(nested), nested)
+    }
+  })
+
   await test.step("other spellings of a version keep it, made relative", () => {
     assertEquals(run("-I/opt/zlib.net/v1/include"), `-I${up}/zlib.net/v1/include`)
     assertEquals(run("-I/opt/zlib.net/v1.3/include"), `-I${up}/zlib.net/v1.3/include`)

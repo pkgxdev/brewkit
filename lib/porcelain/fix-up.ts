@@ -82,7 +82,7 @@ export function relocate_deps(text: string, deps: Path[], pkg_prefix: Path, from
   if (!projects.size) return text
 
   const re = new RegExp(
-    `(?<=(?:^|[\\s="':;,(<>])(?:-[BFILR])?)(${[...projects.keys()].map(escape).join("|")})/v(\\*|\\d[\\w.]*)(?![\\w.+~-])`,
+    `(?<=(?:^|[\\s="':;,(<>])(?:-(?:[BFILR]|isystem|iquote|idirafter|iframework|imacros|include))?)(${[...projects.keys()].map(escape).join("|")})/v(\\*|\\d[\\w.]*)(?![\\w.+~-])`,
     "gm")
 
   return text.replace(re, (_, project: string, version: string) => {
