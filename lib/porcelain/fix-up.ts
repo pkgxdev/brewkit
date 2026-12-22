@@ -10,8 +10,9 @@ export default async function finish(config: Config) {
   const skips = typeof skip === 'string' ? [skip] : skip
 
   await fix_rpaths(prefix, config.pkg, config.path.cache, config.deps.gas, skips)
-  await fix_pc_files(prefix, config.path.build_install)
-  await fix_cmake_files(prefix, config.path.build_install)
+  const deps = config.deps.gas.map(({ path }) => path)
+  await fix_pc_files(prefix, config.path.build_install, deps)
+  await fix_cmake_files(prefix, config.path.build_install, deps)
   if (!skips.includes('libtool-cleanup')) {
     await remove_la_files(prefix)
   } else {
@@ -68,7 +69,31 @@ async function fix_rpaths(pkg_prefix: Path, pkg: Package, cache: Path, deps: Ins
   }}
 }
 
-async function fix_pc_files(pkg_prefix: Path, build_prefix: Path) {
+// repoint hardcoded dependency prefixes at their major-version siblings, as the
+// rpath fixes do, so they resolve under any PKGX_DIR. `anchor` is how the file
+// names its own directory, `from`. Only an installation prefix that starts a
+// path is replaced: the same text nested inside a longer path is left alone
+export function relocate_deps(text: string, deps: Path[], pkg_prefix: Path, from: Path, anchor: string): string {
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const projects = new Map(deps
+    // other versions of ourselves stay as they are
+    .filter(dep => dep.parent().string != pkg_prefix.parent().string)
+    .map(dep => [dep.parent().string, dep]))
+  if (!projects.size) return text
+
+  const re = new RegExp(
+    `(?<=(?:^|[\\s="':;,(<>])(?:-[BFILR])?)(${[...projects.keys()].map(escape).join("|")})/v(\\*|\\d[\\w.]*)(?![\\w.+~-])`,
+    "gm")
+
+  return text.replace(re, (_, project: string, version: string) => {
+    const dep = projects.get(project)!
+    // the resolved version becomes its major; `v1`, `v1.2` or `v*` stay as written
+    const spec = `v${version}` == dep.basename() ? version.replace(/^(\d+)\.(\d+\.)+\d+[a-z]?$/, "$1") : version
+    return `${anchor}/${dep.parent().relative({ to: from })}/v${spec}`
+  })
+}
+
+async function fix_pc_files(pkg_prefix: Path, build_prefix: Path, deps: Path[]) {
   //NOTE currently we only support pc files in lib/pkgconfig
   // we aim to standardize on this but will relent if a package is found
   // that uses share and other tools that build against it only accept that
@@ -81,9 +106,10 @@ async function fix_pc_files(pkg_prefix: Path, build_prefix: Path) {
         const relative_path = pkg_prefix.relative({ to: path.parent() })
         // newer versions of brewkit append +brewing to the path; this will get both
         // variants
-        const text = orig
+        const own = orig
           .replaceAll(build_prefix.string, `\${pcfiledir}/${relative_path}`)
           .replaceAll(pkg_prefix.string, `\${pcfiledir}/${relative_path}`)
+        const text = relocate_deps(own, deps, pkg_prefix, path.parent(), "\${pcfiledir}")
         if (orig !== text) {
           console.log({ fixing: path })
           path.write({text, force: true})
@@ -93,7 +119,7 @@ async function fix_pc_files(pkg_prefix: Path, build_prefix: Path) {
   }
 }
 
-async function fix_cmake_files(pkg_prefix: Path, build_prefix: Path) {
+async function fix_cmake_files(pkg_prefix: Path, build_prefix: Path, deps: Path[]) {
   // Facebook and others who use CMake sometimes rely on a libary's .cmake files
   // being shipped with it. This would be fine, except they have hardcoded paths.
   // But a simple solution has been found.
@@ -105,9 +131,10 @@ async function fix_cmake_files(pkg_prefix: Path, build_prefix: Path) {
         const relative_path = pkg_prefix.relative({ to: path.parent() })
         // newer versions of brewkit append +brewing to the path; this will get both
         // variants
-        const text = orig
+        const own = orig
           .replaceAll(build_prefix.string, `\${CMAKE_CURRENT_LIST_DIR}/${relative_path}`)
           .replaceAll(pkg_prefix.string, `\${CMAKE_CURRENT_LIST_DIR}/${relative_path}`)
+        const text = relocate_deps(own, deps, pkg_prefix, path.parent(), "\${CMAKE_CURRENT_LIST_DIR}")
         if (orig !== text) {
           console.log({ fixing: path })
           path.write({text, force: true})
