@@ -27,6 +27,8 @@ Deno.test("relocate_deps", async test => {
       "${prefix}/opt/zlib.net/v1.3.2",
       "/opt/zlib.net/v1.3.2+brewing",
       "/opt/zlib.net/versions",
+      // a flag only counts at the start of a token
+      "-I/nested-L/opt/zlib.net/v1.3.2/include",
     ]) {
       assertEquals(run(text), text)
     }
