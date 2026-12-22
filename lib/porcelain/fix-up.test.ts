@@ -29,6 +29,11 @@ Deno.test("relocate_deps", async test => {
       "/opt/zlib.net/versions",
       // a flag only counts at the start of a token
       "-I/nested-L/opt/zlib.net/v1.3.2/include",
+      // what a generator expression or placeholder expands to is a parent directory
+      "$<INSTALL_PREFIX>/opt/zlib.net/v1.3.2",
+      "<prefix>/opt/zlib.net/v1.3.2",
+      '"${DESTDIR}"/opt/zlib.net/v1.3.2',
+      '-I"${root}"/opt/zlib.net/v1.3.2',
     ]) {
       assertEquals(run(text), text)
     }
@@ -44,6 +49,20 @@ Deno.test("relocate_deps", async test => {
     assertEquals(
       run("-I/opt/zlib.net/v1.3.2/lib/pkgconfig/../../include"),
       `-I${up}/zlib.net/v1/lib/pkgconfig/../../include`)
+  })
+
+  await test.step("quotes that open a token", () => {
+    for (const [open, close] of [['"', '"'], ["'", "'"], ['\\"', '\\"'], ['-I"', '"'], ['"-I', '"'], ['-DX="', '"']]) {
+      assertEquals(run(`${open}/opt/zlib.net/v1.3.2${close}`), `${open}${up}/zlib.net/v1${close}`)
+    }
+  })
+
+  await test.step("joined multi-letter path flags", () => {
+    for (const flag of ["-isystem", "-iquote", "-idirafter", "-iframework", "-imacros", "-include"]) {
+      assertEquals(run(`Cflags: ${flag}/opt/zlib.net/v1.3.2/include`), `Cflags: ${flag}${up}/zlib.net/v1/include`)
+      const nested = `-I/nested${flag}/opt/zlib.net/v1.3.2`
+      assertEquals(run(nested), nested)
+    }
   })
 
   await test.step("other spellings of a version keep it, made relative", () => {
