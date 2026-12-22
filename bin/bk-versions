@@ -1,0 +1,25 @@
+#!/usr/bin/env -S pkgx +git +gh deno^1 run --allow-env --allow-read --allow-run --allow-net --ext=ts
+
+import getVersions from "brewkit/hooks/usePantry.getVersions.ts"
+import { hooks, utils } from "pkgx"
+
+if (Deno.args.length != 1 || Deno.args[0] == "--help") {
+  console.error("usage: bk versions <pkgspec>")
+  console.error("lists what the recipe’s `versions:` yields, oldest first")
+  console.error("set DEBUG=1 to see why tags were skipped")
+  Deno.exit(Deno.args[0] == "--help" ? 0 : 64)
+}
+
+// the resolver narrates every tag through console.debug, which is stdout
+console.debug = Deno.env.get("DEBUG") ? console.error : () => {}
+
+const { project, constraint } = utils.pkg.parse(Deno.args[0])
+const found = await hooks.usePantry().find(project)
+if (found.length != 1) {
+  throw new Error(`no single package matches \`${project}\``)
+}
+
+const versions = await getVersions({ project: found[0].project })
+for (const v of versions.filter((v) => constraint.satisfies(v)).sort((a, b) => a.compare(b))) {
+  console.log(v.toString())
+}
