@@ -191,7 +191,18 @@ function merge_dir(from: string, to: string) {
       return path // a dangling link
     }
   }
-  for (const { name, isDirectory, isSymlink } of Deno.readDirSync(from)) {
+  // entries that `to` already links to go first: such a link can lead into
+  // `from`, and stops resolving once its target has moved
+  const linked = ({ name }: Deno.DirEntry) => {
+    try {
+      return Deno.lstatSync(`${to}/${name}`).isSymlink ? 0 : 1
+    } catch {
+      return 1
+    }
+  }
+  const entries = [...Deno.readDirSync(from)].sort((a, b) => linked(a) - linked(b))
+
+  for (const { name, isDirectory, isSymlink } of entries) {
     const src = `${from}/${name}`
     const dst = `${to}/${name}`
     let there: Deno.FileInfo | undefined

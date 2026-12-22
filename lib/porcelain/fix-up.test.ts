@@ -143,6 +143,20 @@ Deno.test("consolidate_lib64", async test => {
     Deno.removeSync(root.string, { recursive: true })
   })
 
+  await test.step("a lib directory linking into lib64 keeps both sides' files", () => {
+    // only fails if the target is listed before the link's name, and listing
+    // order varies by filesystem, so try a spread of names
+    for (const real of ["a-real", "m-real", "z-real", "pc", "pc1", "pc2", "pc3", "pc4"]) {
+      const root = tree(
+        { [`lib64/${real}/a.pc`]: "a", "lib64/pkgconfig/b.pc": "b" },
+        { "lib/pkgconfig": `../lib64/${real}` })
+      consolidate_lib64(root)
+      assertEquals(read(root, "lib/pkgconfig/a.pc"), "a")
+      assertEquals(read(root, "lib/pkgconfig/b.pc"), "b")
+      Deno.removeSync(root.string, { recursive: true })
+    }
+  })
+
   await test.step("one directory linking to the other is left alone", () => {
     for (const [dir, link] of [["lib", "lib64"], ["lib64", "lib"]]) {
       const root = tree({ [`${dir}/pkgconfig/a.pc`]: "a" }, { [link]: dir })
