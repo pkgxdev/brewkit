@@ -58,6 +58,7 @@ jobs:
       - run: bin/bk test
       - run: test $(pkgx +stark.com/foo -- stark) = not_much_u
       - run: bin/bk audit
+      - run: test -n "$(bin/bk versions stark.com/foo)"
       # check build can run twice, see https://github.com/pkgxdev/brewkit/issues/303
       - run: bin/bk build
 
