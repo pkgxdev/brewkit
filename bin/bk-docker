@@ -78,7 +78,7 @@ exec docker run \
   --init \
   --volume "$d:/brewkit" \
   --volume "$PKGX_PANTRY_PATH:/work" \
-  --volume "${XDG_CACHE_HOME:-$HOME/Library/Caches/pkgx}:/root/.cache/pkgx" \
+  --volume "$VOLUME_NAME.cache:/root/.cache/pkgx" \
   --volume "$VOLUME_NAME:/root/.pkgx" \
   --env DENO_DIR=/root/.pkgx/.cache/deno \
   --env PKGX_PANTRY_PATH=/work \
