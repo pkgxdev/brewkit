@@ -1,6 +1,6 @@
 import { assertEquals } from "deno/testing/asserts.ts"
 import { Path } from "pkgx"
-import { relocate_deps } from "./fix-up.ts"
+import { consolidate_lib64, relocate_deps } from "./fix-up.ts"
 
 const opt = (s: string) => new Path(`/opt/${s}`)
 const self = opt("example.org/v2.0.0")
@@ -90,5 +90,80 @@ Deno.test("relocate_deps", async test => {
 
   await test.step("no dependencies", () => {
     assertEquals(run("/opt/zlib.net/v1.3.2", []), "/opt/zlib.net/v1.3.2")
+  })
+})
+
+function tree(files: Record<string, string>, links: Record<string, string> = {}) {
+  const root = new Path(Deno.makeTempDirSync())
+  for (const [name, text] of Object.entries(files)) {
+    root.join(name).parent().mkdir("p")
+    Deno.writeTextFileSync(root.join(name).string, text)
+  }
+  for (const [name, target] of Object.entries(links)) {
+    root.join(name).parent().mkdir("p")
+    Deno.symlinkSync(target, root.join(name).string)
+  }
+  return root
+}
+const read = (root: Path, name: string) => Deno.readTextFileSync(root.join(name).string)
+
+Deno.test("consolidate_lib64", async test => {
+  await test.step("subdirectories survive, and merge with lib's", () => {
+    const root = tree({
+      "lib/pkgconfig/a.pc": "a",
+      "lib64/pkgconfig/openssl.pc": "openssl",
+      "lib64/ossl-modules/legacy.so": "legacy",
+      "lib64/libcrypto.so.3": "crypto",
+    }, { "lib64/libcrypto.so": "libcrypto.so.3" })
+    consolidate_lib64(root)
+    assertEquals(Deno.readLinkSync(root.join("lib64").string), "lib")
+    assertEquals(read(root, "lib/pkgconfig/a.pc"), "a")
+    assertEquals(read(root, "lib/pkgconfig/openssl.pc"), "openssl")
+    assertEquals(read(root, "lib/ossl-modules/legacy.so"), "legacy")
+    assertEquals(read(root, "lib/libcrypto.so"), "crypto")
+    Deno.removeSync(root.string, { recursive: true })
+  })
+
+  await test.step("links between lib and lib64 keep the real file", () => {
+    const root = tree(
+      { "lib/libz.so": "z", "lib64/engines/e.so": "e" },
+      { "lib64/libz.so": "../lib/libz.so", "lib/engines": "../lib64/engines" })
+    consolidate_lib64(root)
+    assertEquals(read(root, "lib/libz.so"), "z")
+    assertEquals(read(root, "lib/engines/e.so"), "e")
+    Deno.removeSync(root.string, { recursive: true })
+  })
+
+  await test.step("a chain of links from lib through lib64 doesn't end in a loop", () => {
+    const root = tree(
+      { "libexec/foo.so.1": "foo" },
+      { "lib64/foo.so": "../libexec/foo.so.1", "lib/foo.so": "../lib64/foo.so" })
+    consolidate_lib64(root)
+    assertEquals(read(root, "lib/foo.so"), "foo")
+    Deno.removeSync(root.string, { recursive: true })
+  })
+
+  await test.step("a lib directory linking into lib64 keeps both sides' files", () => {
+    // only fails if the target is listed before the link's name, and listing
+    // order varies by filesystem, so try a spread of names
+    for (const real of ["a-real", "m-real", "z-real", "pc", "pc1", "pc2", "pc3", "pc4"]) {
+      const root = tree(
+        { [`lib64/${real}/a.pc`]: "a", "lib64/pkgconfig/b.pc": "b" },
+        { "lib/pkgconfig": `../lib64/${real}` })
+      consolidate_lib64(root)
+      assertEquals(read(root, "lib/pkgconfig/a.pc"), "a")
+      assertEquals(read(root, "lib/pkgconfig/b.pc"), "b")
+      Deno.removeSync(root.string, { recursive: true })
+    }
+  })
+
+  await test.step("one directory linking to the other is left alone", () => {
+    for (const [dir, link] of [["lib", "lib64"], ["lib64", "lib"]]) {
+      const root = tree({ [`${dir}/pkgconfig/a.pc`]: "a" }, { [link]: dir })
+      consolidate_lib64(root)
+      assertEquals(read(root, "lib/pkgconfig/a.pc"), "a")
+      assertEquals(read(root, "lib64/pkgconfig/a.pc"), "a")
+      Deno.removeSync(root.string, { recursive: true })
+    }
   })
 })
