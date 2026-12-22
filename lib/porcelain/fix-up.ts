@@ -9,6 +9,10 @@ export default async function finish(config: Config) {
   const skip = yml.build.skip ?? []
   const skips = typeof skip === 'string' ? [skip] : skip
 
+  // first, so everything below also covers what was installed to lib64
+  if (host().platform == 'linux') {
+    consolidate_lib64(prefix)
+  }
   await fix_rpaths(prefix, config.pkg, config.path.cache, config.deps.gas, skips)
   const deps = config.deps.gas.map(({ path }) => path)
   await fix_pc_files(prefix, config.path.build_install, deps)
@@ -17,9 +21,6 @@ export default async function finish(config: Config) {
     await remove_la_files(prefix)
   } else {
     console.info(`skipping libtool cleanup for ${config.pkg.project}`)
-  }
-  if (host().platform == 'linux') {
-    await consolidate_lib64(prefix)
   }
   if (!skips.includes('flatten-includes')) {
     await flatten_headers(prefix)
@@ -163,7 +164,7 @@ async function remove_la_files(pkg_prefix: Path) {
   }
 }
 
-async function consolidate_lib64(pkg_prefix: Path) {
+export function consolidate_lib64(pkg_prefix: Path) {
   // some build systems install to lib64 on x86-64 Linux; we standardize on lib
   const lib64 = pkg_prefix.join("lib64")
   if (!lib64.isDirectory()) return
@@ -171,15 +172,47 @@ async function consolidate_lib64(pkg_prefix: Path) {
   const lib = pkg_prefix.join("lib")
   Deno.mkdirSync(lib.string, { recursive: true })
 
-  for await (const [path, { isFile, isSymlink }] of lib64.ls()) {
-    const dest = lib.join(path.basename())
-    if (isFile || isSymlink) {
-      Deno.renameSync(path.string, dest.string)
-    }
-  }
+  // if one already links to the other, removing lib64 could delete everything
+  if (Deno.realPathSync(lib64.string) == Deno.realPathSync(lib.string)) return
+
+  merge_dir(lib64.string, lib.string)
 
   Deno.removeSync(lib64.string, { recursive: true })
   Deno.symlinkSync("lib", lib64.string)
+}
+
+// move everything in `from` into `to`, subdirectories included (pkgconfig,
+// cmake, openssl's modules)
+function merge_dir(from: string, to: string) {
+  const resolve = (path: string) => {
+    try {
+      return Deno.realPathSync(path)
+    } catch {
+      return path // a dangling link
+    }
+  }
+  for (const { name, isDirectory, isSymlink } of Deno.readDirSync(from)) {
+    const src = `${from}/${name}`
+    const dst = `${to}/${name}`
+    let there: Deno.FileInfo | undefined
+    try {
+      there = Deno.lstatSync(dst)
+    } catch (err) {
+      if (!(err instanceof Deno.errors.NotFound)) throw err
+    }
+
+    if (there && resolve(src) == resolve(dst)) {
+      // one is a link to the other: keep the real one, at `dst`
+      if (there.isSymlink && !isSymlink) {
+        Deno.removeSync(dst)
+        Deno.renameSync(src, dst)
+      }
+    } else if (there && isDirectory) {
+      merge_dir(src, dst)
+    } else {
+      Deno.renameSync(src, dst)
+    }
+  }
 }
 
 // headers that must not be flattened into include/ as they would shadow
