@@ -112,12 +112,46 @@ Deno.test({ name: "rpath fixes leave a bundled libc alone", ignore, fn: async ()
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "bkinterp-" }))
   try {
     await Deno.mkdir(`${root}/lib/libc`, { recursive: true })
-    for (const file of ["lib/libc/libc.so.6", `lib/libc/${ldso}`, "lib/libfoo.so"]) {
+    await Deno.mkdir(`${root}/libexec`)
+    for (const file of ["lib/libc/libc.so.6", `lib/libc/${ldso}`, "lib/libfoo.so", "libexec/bkinterp"]) {
       await Deno.copyFile(hostLdso, `${root}/${file}`)
     }
     const found: string[] = []
     for await (const [path] of exefiles(new Path(root))) found.push(path.string)
     assertEquals(found, [`${root}/lib/libfoo.so`])
+  } finally {
+    await Deno.remove(root, { recursive: true })
+  }
+}})
+
+// a pkgx glibc has the time zone paths of its build prefix compiled in
+Deno.test({ name: "sealed binary reads the system's time zones", ignore, fn: async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "bkinterp-" }))
+  try {
+    await Deno.mkdir(`${root}/bin`)
+    await Deno.mkdir(`${root}/lib/libc`, { recursive: true })
+    await must("pkgx", "+gnu.org/glibc", "true")
+    const pkgx = Deno.env.get("PKGX_DIR") ?? `${Deno.env.get("HOME")}/.pkgx`
+    await must("sh", "-c", `cp -a "$0"/gnu.org/glibc/v2/lib/glibc-*/*.so* "$1"`, pkgx, `${root}/lib/libc`)
+    await Deno.writeTextFile(`${root}/tool.c`, `#include <stdio.h>
+#include <time.h>
+int main(void) {
+  time_t epoch = 0;
+  char zone[8];
+  strftime(zone, sizeof zone, "%z", localtime(&epoch));
+  puts(zone);
+  return 0;
+}
+`)
+    await must("pkgx", "+ziglang.org=0.15.2", "zig", "cc", "-o", `${root}/bin/tool`, `${root}/tool.c`)
+    await must(bklibcvenv, "seal", root, "libc")
+
+    const rv = await sh("env", "TZ=Europe/Berlin", `${root}/bin/tool`)
+    assertEquals(rv.stdout, "+0100\n", rv.stderr)
+
+    // the host's /etc/localtime is usually UTC here, so look at the path itself
+    const libc = new TextDecoder().decode(await Deno.readFile(`${root}/lib/libc/libc.so.6`))
+    assert(/\0\/+etc\/localtime\0/.test(libc))
   } finally {
     await Deno.remove(root, { recursive: true })
   }

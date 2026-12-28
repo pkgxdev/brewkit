@@ -11,7 +11,7 @@
 # Where:
 #   <prefix>       install root (e.g. {{prefix}})
 #   <libdir-name>  subdir of <prefix>/lib/ holding libc.so.6 + ld.so
-#                  (e.g. "glibc-2.43").
+#                  (e.g. "glibc-2.43"). Fill it before sealing.
 #
 # How it works
 # ------------
@@ -109,6 +109,10 @@ case "$CMD" in
 
     LIBEXEC="$PREFIX/libexec"
     mkdir -p "$LIBEXEC"
+
+    if [ -f "$PREFIX/lib/$LIBDIR_NAME/libc.so.6" ]; then
+      "$SELF_DIR/fix-libc-paths.ts" "$PREFIX/lib/$LIBDIR_NAME/libc.so.6"
+    fi
 
     # Build the load-time fixup stub: one static-musl binary per bottle,
     # symlinked per command. Zig is pinned because the source tracks a specific

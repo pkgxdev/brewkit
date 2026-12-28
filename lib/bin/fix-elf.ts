@@ -88,6 +88,8 @@ export async function* exefiles(prefix: Path): AsyncGenerator<[Path, 'exe' | 'li
       // a libc bundled for bklibcvenv: an rpath on its loader segfaults it
       const dir = exename.parent()
       if (dir.parent().string == prefix.join("lib").string && dir.join("libc.so.6").exists()) continue
+      // the bklibcvenv stub is static, patchelf can only fail on it
+      if (basename == "libexec" && exename.basename() == "bkinterp") continue
       const type = await exetype(exename)
       if (type) yield [exename, type]
     }
