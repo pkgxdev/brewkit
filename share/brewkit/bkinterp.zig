@@ -17,6 +17,25 @@ fn dirname(p: []const u8) []const u8 {
     return std.fs.path.dirname(p) orelse ".";
 }
 
+fn poke(a: std.mem.Allocator, target: []const u8, interp: []const u8, ioff: u64, isz: u64) bool {
+    if (interp.len + 1 > isz) return false;
+    const buf = a.alloc(u8, isz) catch return false;
+    @memset(buf, 0);
+    @memcpy(buf[0..interp.len], interp);
+    const f = std.fs.cwd().openFile(target, .{ .mode = .read_write }) catch return false;
+    defer f.close();
+    f.pwriteAll(buf, ioff) catch return false;
+    return true;
+}
+
+fn holds(a: std.mem.Allocator, target: []const u8, interp: []const u8, ioff: u64) bool {
+    const buf = a.alloc(u8, interp.len + 1) catch return false;
+    const f = std.fs.cwd().openFile(target, .{}) catch return false;
+    defer f.close();
+    const n = f.preadAll(buf, ioff) catch return false;
+    return n == buf.len and std.mem.eql(u8, buf[0..interp.len], interp) and buf[interp.len] == 0;
+}
+
 pub fn main() u8 {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     const a = gpa.allocator();
@@ -65,14 +84,14 @@ pub fn main() u8 {
 
     // --- find prefix/lib/*/<ldso> ---
     const libdir = std.fmt.allocPrint(a, "{s}/lib", .{prefix}) catch return 127;
-    var want: ?[]u8 = null;
+    var want: ?[:0]u8 = null;
     {
         var dir = std.fs.openDirAbsolute(libdir, .{ .iterate = true }) catch return 126;
         defer dir.close();
         var it = dir.iterate();
         while (it.next() catch null) |ent| {
             if (ent.kind != .directory) continue;
-            const cand = std.fmt.allocPrint(a, "{s}/{s}/{s}", .{ libdir, ent.name, ldso }) catch continue;
+            const cand = std.fmt.allocPrintSentinel(a, "{s}/{s}/{s}", .{ libdir, ent.name, ldso }, 0) catch continue;
             std.fs.accessAbsolute(cand, .{}) catch continue;
             want = cand;
             break;
@@ -82,14 +101,19 @@ pub fn main() u8 {
     // --- poke ONLY if stale: writable fd is opened and closed immediately, so
     //     the ETXTBSY window is limited to the rare first-run / post-move case ---
     if (want) |w| {
-        if (!std.mem.eql(u8, cur, w) and w.len + 1 <= isz) {
-            if (std.fs.cwd().openFile(target, .{ .mode = .read_write })) |wf| {
-                defer wf.close();
-                const buf = a.alloc(u8, isz) catch return 127;
-                @memset(buf, 0);
-                @memcpy(buf[0..w.len], w);
-                _ = wf.pwriteAll(buf, ioff) catch {};
-            } else |_| {}
+        // a failed poke may only mean that a concurrent first run beat us to it
+        // and is already executing the file (ETXTBSY), so look again
+        if (!std.mem.eql(u8, cur, w) and !poke(a, target, w, ioff, isz) and !holds(a, target, w, ioff)) {
+            // can't write, eg. installed by root and first run by a user: run
+            // through the loader instead. /proc/self/exe is then the loader, so
+            // self-locating programs may misbehave, but the stale interp never runs.
+            const av = a.allocSentinel(?[*:0]const u8, argv.len + 1, null) catch return 127;
+            av[0] = w.ptr;
+            av[1] = target.ptr;
+            for (argv[1..], av[2..]) |src, *dst| dst.* = src;
+            const e = posix.execveZ(w.ptr, av.ptr, @ptrCast(std.os.environ.ptr));
+            std.debug.print("bkinterp: execve {s}: {}\n", .{ w, e });
+            return 127;
         }
     }
 
