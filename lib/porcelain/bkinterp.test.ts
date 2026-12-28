@@ -30,8 +30,21 @@ async function fixture() {
   await Deno.symlink(hostLdso, `${root}/lib/libc/${ldso}`)
   await Deno.writeTextFile(`${root}/greet.c`, `const char *greet(void) { return "ok"; }\n`)
   await Deno.writeTextFile(`${root}/tool.c`, `#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 const char *greet(void);
-int main(int argc, char **argv) { printf("%s %s\\n", greet(), argc > 1 ? argv[1] : ""); return 0; }
+int main(int argc, char **argv) {
+  if (argc > 1 && !strcmp(argv[1], "self")) {
+    char exe[4096] = {0};
+    if (readlink("/proc/self/exe", exe, sizeof exe - 1) < 0) return 1;
+    if (argc > 2) usleep(atoi(argv[2]) * 1000); // stay running, keeping the file busy
+    puts(exe);
+    return 0;
+  }
+  printf("%s %s\\n", greet(), argc > 1 ? argv[1] : "");
+  return 0;
+}
 `)
   const zig = ["+ziglang.org=0.15.2", "zig", "cc"]
   await must("pkgx", ...zig, "-shared", "-fPIC", "-Wl,-soname,libgreet.so", "-o", `${root}/lib/libgreet.so`, `${root}/greet.c`)
@@ -48,6 +61,28 @@ Deno.test({ name: "sealed binary is repointed on first run", ignore, fn: async (
     const rv = await sh(`${root}/bin/tool`, "arg")
     assertEquals(rv.stdout, "ok arg\n", rv.stderr)
     assertNotEquals(await Deno.readFile(`${root}/libexec/tool`), before)
+  } finally {
+    await Deno.remove(root, { recursive: true })
+  }
+}})
+
+// make -j: a late starter reads the stale interp, but by the time it opens the
+// file for writing an earlier one has repointed it and is running it. strace
+// delays that open to force the order. it must not fall back to the loader
+Deno.test({ name: "a starter that loses the repoint race execs the binary itself", ignore, fn: async () => {
+  const root = await fixture()
+  const log = `${root}/strace.log`
+  try {
+    await must("pkgx", "+strace.io", "strace", "-V")
+    const late = sh("pkgx", "+strace.io", "strace", "-o", log, "-P", `${root}/libexec/tool`,
+      "-e", "trace=openat", "-e", "inject=openat:delay_enter=3000000:when=2", `${root}/bin/tool`, "self")
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const early = sh(`${root}/bin/tool`, "self", "5000")
+    for (const rv of await Promise.all([late, early])) {
+      assertEquals(rv.stdout, `${root}/libexec/tool\n`, rv.stderr)
+    }
+    // or the order above never happened and this proved nothing
+    assert((await Deno.readTextFile(log)).includes("ETXTBSY"))
   } finally {
     await Deno.remove(root, { recursive: true })
   }

@@ -28,6 +28,14 @@ fn poke(a: std.mem.Allocator, target: []const u8, interp: []const u8, ioff: u64,
     return true;
 }
 
+fn holds(a: std.mem.Allocator, target: []const u8, interp: []const u8, ioff: u64) bool {
+    const buf = a.alloc(u8, interp.len + 1) catch return false;
+    const f = std.fs.cwd().openFile(target, .{}) catch return false;
+    defer f.close();
+    const n = f.preadAll(buf, ioff) catch return false;
+    return n == buf.len and std.mem.eql(u8, buf[0..interp.len], interp) and buf[interp.len] == 0;
+}
+
 pub fn main() u8 {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     const a = gpa.allocator();
@@ -93,7 +101,9 @@ pub fn main() u8 {
     // --- poke ONLY if stale: writable fd is opened and closed immediately, so
     //     the ETXTBSY window is limited to the rare first-run / post-move case ---
     if (want) |w| {
-        if (!std.mem.eql(u8, cur, w) and !poke(a, target, w, ioff, isz)) {
+        // a failed poke may only mean that a concurrent first run beat us to it
+        // and is already executing the file (ETXTBSY), so look again
+        if (!std.mem.eql(u8, cur, w) and !poke(a, target, w, ioff, isz) and !holds(a, target, w, ioff)) {
             // can't write, eg. installed by root and first run by a user: run
             // through the loader instead. /proc/self/exe is then the loader, so
             // self-locating programs may misbehave, but the stale interp never runs.
