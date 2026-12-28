@@ -1,4 +1,6 @@
 import { assert, assertEquals, assertNotEquals } from "deno/testing/asserts.ts"
+import { exefiles } from "../bin/fix-elf.ts"
+import { Path } from "pkgx"
 
 // seals a real program with bklibcvenv, so ELF + glibc hosts only
 const ignore = Deno.build.os !== "linux"
@@ -83,6 +85,39 @@ Deno.test({ name: "a starter that loses the repoint race execs the binary itself
     }
     // or the order above never happened and this proved nothing
     assert((await Deno.readTextFile(log)).includes("ETXTBSY"))
+  } finally {
+    await Deno.remove(root, { recursive: true })
+  }
+}})
+
+// eg. `ln -s .../bin/clang ~/bin/cc`: the link's name is not in libexec/
+Deno.test({ name: "sealed binary runs through a user's own symlink", ignore, fn: async () => {
+  const root = await fixture()
+  try {
+    await Deno.mkdir(`${root}/elsewhere`)
+    await Deno.symlink(`${root}/bin/tool`, `${root}/elsewhere/mine`)
+    // and a relative link to that link
+    await Deno.symlink("mine", `${root}/elsewhere/ours`)
+    for (const name of ["mine", "ours"]) {
+      const rv = await sh(`${root}/elsewhere/${name}`, "arg")
+      assertEquals(rv.stdout, "ok arg\n", `${name}: exit ${rv.code} ${rv.stderr}`)
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true })
+  }
+}})
+
+// fix-elf runs after the recipe: an rpath on the bundled loader segfaults it
+Deno.test({ name: "rpath fixes leave a bundled libc alone", ignore, fn: async () => {
+  const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "bkinterp-" }))
+  try {
+    await Deno.mkdir(`${root}/lib/libc`, { recursive: true })
+    for (const file of ["lib/libc/libc.so.6", `lib/libc/${ldso}`, "lib/libfoo.so"]) {
+      await Deno.copyFile(hostLdso, `${root}/${file}`)
+    }
+    const found: string[] = []
+    for await (const [path] of exefiles(new Path(root))) found.push(path.string)
+    assertEquals(found, [`${root}/lib/libfoo.so`])
   } finally {
     await Deno.remove(root, { recursive: true })
   }

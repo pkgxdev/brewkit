@@ -36,6 +36,35 @@ fn holds(a: std.mem.Allocator, target: []const u8, interp: []const u8, ioff: u64
     return n == buf.len and std.mem.eql(u8, buf[0..interp.len], interp) and buf[interp.len] == 0;
 }
 
+// path's basename, if libexec/ holds a program by that name
+fn sealed(a: std.mem.Allocator, prefix: []const u8, path: []const u8) ?[]const u8 {
+    const name = std.fs.path.basename(path);
+    if (std.mem.eql(u8, name, "bkinterp")) return null; // would exec ourselves
+    const target = std.fs.path.join(a, &.{ prefix, "libexec", name }) catch return null;
+    std.fs.cwd().access(target, .{}) catch return null;
+    return name;
+}
+
+// which program was meant: argv[0] normally, else follow the symlinks we were
+// exec'd through, so that a user's own `cc -> .../bin/clang` works
+fn program(a: std.mem.Allocator, prefix: []const u8, arg0: []const u8) ?[]const u8 {
+    if (sealed(a, prefix, arg0)) |name| return name;
+    const execfn = std.os.linux.getauxval(std.elf.AT_EXECFN);
+    if (execfn == 0) return null;
+    var path: []const u8 = std.mem.span(@as([*:0]const u8, @ptrFromInt(execfn)));
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    for (0..40) |_| {
+        if (sealed(a, prefix, path)) |name| return name;
+        const link = std.fs.cwd().readLink(path, &buf) catch return null;
+        // join, not resolve: ".." must be left for the kernel to interpret
+        path = (if (std.fs.path.isAbsolute(link))
+            a.dupe(u8, link)
+        else
+            std.fs.path.join(a, &.{ dirname(path), link })) catch return null;
+    }
+    return null;
+}
+
 pub fn main() u8 {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     const a = gpa.allocator();
@@ -46,7 +75,10 @@ pub fn main() u8 {
 
     const argv = std.os.argv;
     const arg0 = std.mem.span(argv[0]);
-    const cmd = std.fs.path.basename(arg0);
+    const cmd = program(a, prefix, arg0) orelse {
+        std.debug.print("bkinterp: nothing in {s}/libexec for {s}\n", .{ prefix, arg0 });
+        return 127;
+    };
 
     const target = std.fmt.allocPrintSentinel(a, "{s}/libexec/{s}", .{ prefix, cmd }, 0) catch return 127;
 
