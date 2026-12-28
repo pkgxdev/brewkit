@@ -79,12 +79,15 @@ async function set_rpaths(exename: Path, our_rpaths: string[], installation: Ins
 
 //FIXME pretty slow since we execute `file` for every file
 // eg. perl has hundreds of `.pm` files in its `lib`
-async function* exefiles(prefix: Path): AsyncGenerator<[Path, 'exe' | 'lib']> {
+export async function* exefiles(prefix: Path): AsyncGenerator<[Path, 'exe' | 'lib']> {
   for (const basename of ["bin", "lib", "libexec"]) {
     const d = prefix.join(basename).isDirectory()
     if (!d) continue
     for await (const [exename, { isFile, isSymlink }] of d.walk()) {
       if (!isFile || isSymlink) continue
+      // a libc bundled for bklibcvenv: an rpath on its loader segfaults it
+      const dir = exename.parent()
+      if (dir.parent().string == prefix.join("lib").string && dir.join("libc.so.6").exists()) continue
       const type = await exetype(exename)
       if (type) yield [exename, type]
     }
