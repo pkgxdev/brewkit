@@ -1,7 +1,5 @@
 import { isArray, isString } from "is-what"
 
-//TODO pagination
-
 interface GetVersionsOptions {
   server: string
   project: string
@@ -49,7 +47,7 @@ async function *getVersionsLong({ server, project, type }: GetVersionsOptions): 
       yield { version: j.name, date: j.created_at }
     }
 
-    const linkHeader = (rsp.headers as unknown as {link: string}).link
-    ismore = linkHeader ? linkHeader.includes(`rel=\"next\"`) : false
+    // newest 1000, the same limit as the GitHub tags query
+    ismore = page < 10 && (rsp.headers.get("link")?.includes(`rel="next"`) ?? false)
   } while (ismore)
 }

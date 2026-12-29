@@ -3,8 +3,6 @@ import undent from "outdent"
 import { utils } from "pkgx"
 const { validate } = utils
 
-//TODO pagination
-
 interface GetVersionsOptions {
   user: string
   repo: string
@@ -77,8 +75,8 @@ async function *getVersionsLong({ user, repo, type }: GetVersionsOptions): Async
         yield version
       }
 
-      const linkHeader = (rsp.headers as unknown as {link: string}).link
-      ismore = linkHeader ? linkHeader.includes(`rel=\"next\"`) : false
+      // newest 1000, the same limit as the GitHub tags query
+      ismore = page < 10 && (rsp.headers.get("link")?.includes(`rel="next"`) ?? false)
     } while (ismore)
   } else {
     // GitHub tags API returns in reverse alphabetical order lol
@@ -122,7 +120,7 @@ async function *getVersionsLong({ user, repo, type }: GetVersionsOptions): Async
       })
 
       if (!rsp.ok) {
-        console.error({ rsp, json: await rsp.json().catch() })
+        console.error({ rsp, body: await rsp.text() })
         throw new Error(`github api: ${rsp.status} (${rsp.statusText})`)
       }
 
