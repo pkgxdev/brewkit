@@ -2,6 +2,7 @@ import { hooks, PackageRequirement, utils, Path } from "pkgx"
 import { find_in_PATH } from "brewkit/utils.ts"
 import { Config } from "brewkit/config.ts"
 import undent from "outdent"
+import load_env from "./load-env.ts"
 
 const { usePantry, useConfig } = hooks
 const { host } = utils
@@ -56,9 +57,7 @@ export default async function(config: Config, PATH?: Path): Promise<string> {
 
     ${gum} format "## env"
       export PKGX_HOME="$HOME"
-      set -a
-      ${env_plus ? `eval "$(CLICOLOR_FORCE=1 ${pkgx} ${env_plus})"` : ''}
-      set +a
+      ${env_plus ? load_env(String(pkgx), env_plus) : ''}
       export PATH="${brewkit_PATHs}:$PATH"
       ${PATH ? `export CMAKE_PREFIX_PATH="${PATH.parent()}\${CMAKE_PREFIX_PATH:+:\$CMAKE_PREFIX_PATH}"` : ''}
 
