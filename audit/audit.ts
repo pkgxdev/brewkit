@@ -6,6 +6,7 @@ import get_config from "brewkit/config.ts"
 import { Package } from "pkgx"
 import { hooks } from "pkgx"
 import { isString } from "is-what";
+import pinned_urls from "brewkit/porcelain/pinned-urls.ts"
 
 const { useCellar, usePantry, useMoustaches } = hooks
 
@@ -31,6 +32,7 @@ if (!config.pkg) {
   fail('error: no packages specified')
 }
 
+await audit_distributable(config.pkg)
 await audit_provides(config.pkg)
 await audit_names(config.pkg)
 await audit_display_name_is_unique(config.pkg)
@@ -55,6 +57,15 @@ async function audit_provides(pkg: Package) {
 
   if (missing.length) {
     fail(`error: missing executables:\n${missing.map(([pkg, provide]) => pkg + ' => ' + provide).join('\n')}`)
+  }
+}
+
+async function audit_distributable(pkg: Package) {
+  const urls = pinned_urls(await pantry.project(pkg).yaml())
+  if (urls.length) {
+    fail(`error: distributable doesn't use {{version}}, so every version would build the same source:
+${urls.join('\n')}
+use {{version}} (or {{version.raw}}, {{version.tag}}), or set \`rolling: true\` beside the url if upstream has no versioned one.`)
   }
 }
 
