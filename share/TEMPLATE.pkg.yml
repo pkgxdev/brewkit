@@ -21,7 +21,7 @@ distributable:
   # for release, including setting version numbers, running
   # autotools, etc.
   url: git+https://github.com/user/repo
-  ref: v{{version}}}
+  ref: v{{version}}
 
 # if omitted, most tools will work by looking at either the provides: list, or require the
 # fully-qualified name of the package. providing a display-name looks better in `pkgxdev/ossapp`

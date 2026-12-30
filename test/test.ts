@@ -9,6 +9,7 @@ import get_config, { platform_cache } from "brewkit/config.ts"
 import * as YAML from "deno/yaml/mod.ts"
 import undent from "outdent"
 import useConfig from "libpkgx/hooks/useConfig.ts";
+import load_env from "brewkit/porcelain/load-env.ts"
 const { usePantry } = hooks
 
 await gum('computing configuration')
@@ -43,9 +44,7 @@ const script_text = undent`
 
   ${gum_} format "## env"
     export PKGX_HOME="$HOME"
-    set -a
-    eval "$(CLICOLOR_FORCE=1 ${pkgx} ${env_plus})" || exit $?
-    set +a
+    ${load_env(String(pkgx), env_plus)}
 
   command_not_found_handle() {
     echo "::warning::\\\`$1\\\` is not an explicit dependency!" 1>&2

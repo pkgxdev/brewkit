@@ -3,8 +3,7 @@
 import { Command } from "cliffy/command/mod.ts"
 import { swallow } from "brewkit/utils.ts"
 import get_config from "brewkit/config.ts"
-import { Package } from "pkgx"
-import { hooks } from "pkgx"
+import { Package, hooks, utils } from "pkgx"
 import { isString } from "is-what";
 import pinned_urls from "brewkit/porcelain/pinned-urls.ts"
 
@@ -20,22 +19,22 @@ if (args.length > 1) {
   throw new Error("too many arguments, we can only handle one pkgspec at a time currently")
 }
 
-const config = await get_config(args[0])
-
 const pantry = usePantry()
 const cellar = useCellar()
 const moustaches = useMoustaches()
 
 const missing: [string, string][] = []
 
-if (!config.pkg) {
+const pkg = await built_pkg(args[0] as string | undefined)
+
+if (!pkg) {
   fail('error: no packages specified')
 }
 
-await audit_distributable(config.pkg)
-await audit_provides(config.pkg)
-await audit_names(config.pkg)
-await audit_display_name_is_unique(config.pkg)
+await audit_distributable(pkg)
+await audit_provides(pkg)
+await audit_names(pkg)
+await audit_display_name_is_unique(pkg)
 
 
 //////////////////////////////////////////////////////////////////////////////////
@@ -58,6 +57,15 @@ async function audit_provides(pkg: Package) {
   if (missing.length) {
     fail(`error: missing executables:\n${missing.map(([pkg, provide]) => pkg + ' => ' + provide).join('\n')}`)
   }
+}
+
+// `project=version` names a build that is already installed, so take it from
+// disk: asking upstream for its versions again only adds a way to fail
+async function built_pkg(spec?: string): Promise<Package> {
+  if (!spec || !/^[^<>=^~@{]+=[^<>=^~,|\s]+$/.test(spec)) return (await get_config(spec)).pkg
+  const { project, constraint } = utils.pkg.parse(spec)
+  const [found] = await usePantry().find(project)
+  return (await cellar.resolve({ project: found.project, constraint })).pkg
 }
 
 async function audit_distributable(pkg: Package) {
